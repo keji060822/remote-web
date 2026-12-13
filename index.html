@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src wss://broker.emqx.io:8084; media-src blob:; base-uri 'none'; form-action 'none'">
+<meta name="theme-color" content="#f3f6fc">
+<link rel="stylesheet" href="style.css"><title>我的远程 · Web</title></head><body>
+<main id="home">
+<header><svg viewBox="0 0 40 40" width="37" height="37" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#2055ee"/><path d="M15 26H9V10H31V20M12 30H18" fill="none" stroke="white" stroke-width="2.4" stroke-linejoin="round"/><path d="M18 17L34 23L28 25L32 31L29 33L24 27L21 32Z" fill="#73eff5"/></svg> 我的远程 <small>WEB</small></header>
+<section>
+<svg class="art" viewBox="0 0 320 132" aria-hidden="true">
+<defs><linearGradient id="a" x2=".8" y2=".8"><stop stop-color="#65c7ff"/><stop offset="1" stop-color="#3145d1"/></linearGradient></defs>
+<ellipse cx="160" cy="116" rx="117" ry="7" fill="#e4ecff"/>
+<path d="M130 92H160L164 114H126Z" fill="#b9caf1"/><rect x="114" y="111" width="64" height="5" rx="2" fill="#95addf"/>
+<rect x="69" y="10" width="155" height="90" rx="9" fill="#17316e"/><rect x="74" y="15" width="145" height="80" rx="5" fill="url(#a)"/>
+<path d="M74 75Q103 89 138 57T219 34V94H74Z" fill="#82e8fb"/><path d="M74 77Q110 96 150 61T219 43V94H74Z" fill="#3367ee"/><path d="M74 87Q117 107 164 68T219 54V94H74Z" fill="#253db5"/>
+<rect x="204" y="38" width="45" height="80" rx="9" fill="#152b62" stroke="#fff" stroke-width="2"/><rect x="208" y="42" width="37" height="72" rx="6" fill="url(#a)"/><path d="M219 71L237 78L229 81L226 89Z" fill="white"/><path d="M221 110H232" stroke="white" stroke-width="2" stroke-linecap="round"/>
+</svg>
+<h1>连接电脑</h1><p id="hint">用手机相机扫描电脑上的二维码，或输入一次性配对码。</p>
+<form id="join"><label for="code">配对码</label>
+<input id="code" required autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" maxlength="48" placeholder="输入或粘贴 26 位配对码">
+<button id="connect">连接电脑</button></form>
+<div class="digits" id="verify" hidden></div>
+<p id="info" role="status"></p><button class="secondary" id="cancel" hidden>取消连接</button>
+<details><summary>在哪里找到二维码？</summary><p>在 Windows 电脑上打开「我的远程 · 网页共享」，点击「生成邀请」。请只在自己的设备间分享配对码。</p></details>
+</section>
+<footer>一次性邀请 · 端到端加密<br>使用 EMQX 测试服务联络，Cloudflare STUN 探测网络</footer>
+</main>
+<div id="session" hidden>
+<nav><span id="mode">只读</span><span id="stats"></span><button id="leave">断开</button></nav>
+<div id="viewport"><video id="screen" muted autoplay playsinline></video></div>
+<nav><button id="fit">还原</button><span id="tips">双指缩放，拖动画面</span><button id="keyboard" disabled>键盘</button></nav>
+<form id="type" hidden><input id="words" autocomplete="off" maxlength="256" placeholder="向当前窗口输入文字"><button>发送</button></form>
+</div>
+<script src="mqtt.min.js"></script><script src="link.js"></script><script src="viewer.js"></script></body></html>
