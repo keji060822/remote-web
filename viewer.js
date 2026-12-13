@@ -15,10 +15,10 @@ if (!supported() || window.top !== self) {
 }
 function setAccess(value) {
   access = value;
-  $('mode').textContent = value ? '已允许窗口操作' : '只读';
+  $('mode').textContent = value ? '可操作' : '只读';
   $('keyboard').disabled = !value;
-  $('tips').textContent = value ? '轻点操作 · 滑动滚屏' : '双指缩放 · 拖动画面';
-  if (!value) { $('type').hidden = true; $('words').value = ''; }
+  $('tips').textContent = value ? '轻点操作 · 长按右键' : '双指缩放 · 拖动画面';
+  if (!value) closeInput();
 }
 let wake;
 async function keepAwake(s) {
@@ -127,7 +127,7 @@ $('join').onsubmit = async e => {
         if(m==='on' && !s.probe && !access && s.modern && s.dc?.readyState==='open')s.dc.send('authorized-ack');
         setAccess(!s.probe && m==='on');
       }
-      if(!s.probe && !access && m.startsWith('why:'))$('tips').textContent=m.slice(4,64);
+      if(!s.probe && m.startsWith('why:'))$('tips').textContent=m.slice(4,64);
       if(m==='probe-done')s.stop('网络测试完成，请查看电脑上的结果。',true);
     }
   };
@@ -164,15 +164,53 @@ window.addEventListener('pagehide', () => link?.stop());
 const send = msg => {
   if (access && link?.dc?.readyState === 'open' && link.dc.bufferedAmount < 8192) link.dc.send(msg);
 };
-$('keyboard').onclick = () => {
-  $('type').hidden = !$('type').hidden;
-  if (!$('type').hidden) $('words').focus();
+const words=$('words');
+let composing=false, settle;
+function closeInput(){
+  clearTimeout(settle);
+  composing=false;
+  $('type').hidden=true;
+  words.value='';
+  words.blur();
+}
+function commit(){
+  if(composing || !access || $('type').hidden || !words.value)return;
+  const value=words.value.replace(/[\x00-\x1f\x7f]/g,'');
+  if(value)send('text:'+value);
+  words.value='';
+}
+$('keyboard').onclick=()=>{
+  if(!$('type').hidden)return closeInput();
+  if(!access)return;
+  $('type').hidden=false;
+  words.focus();
 };
-$('type').onsubmit = e => {
+words.addEventListener('compositionstart',()=>{clearTimeout(settle);composing=true});
+words.addEventListener('compositionend',()=>{
+  composing=false;
+  // Safari can dispatch a final input event after compositionend.
+  clearTimeout(settle);
+  settle=setTimeout(commit,0);
+});
+words.oninput=e=>{
+  if(!composing && !e.isComposing && e.inputType!=='insertCompositionText')commit();
+};
+function erase(e){
+  if(composing || e.isComposing || words.value)return;
   e.preventDefault();
-  if ($('words').value) send('text:'+$('words').value);
-  $('words').value='';
+  send('key:back');
+}
+words.onkeydown=e=>{
+  if(e.key==='Backspace')erase(e);
+  if(e.key==='Enter' && !composing && !e.isComposing && e.keyCode!==229){
+    e.preventDefault(); commit(); send('key:enter');
+  }
 };
+words.onbeforeinput=e=>{if(e.inputType==='deleteContentBackward')erase(e)};
+$('back').onpointerdown=e=>e.preventDefault();
+$('back').onclick=e=>{erase(e);words.focus()};
+$('done').onclick=closeInput;
+$('type').onsubmit=e=>{e.preventDefault();commit()};
 let zoom = 1, x = 0, y = 0, gesture;
 const fingers = new Map();
 const cap = (n,b) => Math.max(-b,Math.min(n,b));
@@ -202,11 +240,16 @@ function gap() {
 area.onpointerdown=e=>{
   area.setPointerCapture(e.pointerId);
   fingers.set(e.pointerId,e);
-  gesture={start:e,last:e,zoom,x,y,multi:fingers.size>1,distance:fingers.size>1?gap():0};
+  gesture={time:performance.now(),start:e,last:e,zoom,x,y,multi:fingers.size>1,distance:fingers.size>1?gap():0};
   if (screenVideo.paused) screenVideo.play().catch(()=>{});
 };
 area.onpointermove=e=>{
-  if (!fingers.has(e.pointerId)||!gesture) return;
+  if(!fingers.has(e.pointerId)||!gesture){
+    if(e.pointerType==='mouse' && !e.buttons){
+      const p=point(e);if(p)send('move:'+p);
+    }
+    return;
+  }
   fingers.set(e.pointerId,e);
   const g=gesture, dx=e.clientX-g.start.clientX, dy=e.clientY-g.start.clientY;
   if (g.multi) {
@@ -225,9 +268,10 @@ area.onpointermove=e=>{
 area.onpointerup=e=>{
   const p=point(e);
   if (p && fingers.has(e.pointerId) && gesture && !gesture.multi && !gesture.moved &&
-      Math.hypot(e.clientX-gesture.start.clientX,e.clientY-gesture.start.clientY)<8) send('tap:'+p);
+      Math.hypot(e.clientX-gesture.start.clientX,e.clientY-gesture.start.clientY)<8) send((performance.now()-gesture.time>520 || e.button===2?'right:':'tap:')+p);
   fingers.delete(e.pointerId);
   if (!fingers.size) gesture=null;
 };
 area.onpointercancel=()=>{fingers.clear();gesture=null};
+area.oncontextmenu=e=>e.preventDefault();
 area.onwheel=e=>{const p=point(e); if(p && e.deltaY) send('wheel:'+p+':'+(-Math.sign(e.deltaY)));};
