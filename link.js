@@ -29,6 +29,7 @@ class Link {
   }
   release() {
     clearInterval(this.heartbeat);
+    clearInterval(this.metrics);
     clearTimeout(this.grace);
     clearInterval(this.repeat);
     clearTimeout(this.late);
@@ -104,7 +105,7 @@ class Link {
         if(this.closed || !data || !valid(data.v) || !valid(data.h))return;
         if(this.ids && data.h===this.ids.h && data.v===this.ids.v){
           if(data.kind==='bye' && this.modern)return this.stop('对方已结束连接',true);
-          if(this.handlers && ['offer','answer','ice','again'].includes(data.kind))return this.receive(data);
+          if(this.handlers && ['offer','answer','ice','again','checks'].includes(data.kind))return this.receive(data);
         }
         await receive(data);
       }).catch(()=>{if(this.handlers)this.retry('negotiation');else this.stop(signalError)});
@@ -153,9 +154,37 @@ class Link {
     if(!this.packet || this.closed || this.connected)return;
     this.send({...this.packet,extra:this.modern?this.localIce:[]});
   }
+  async inspect(pc) {
+    const stats=await pc.getStats().catch(()=>null);
+    if(!stats||this.pc!==pc)return;
+    const counts=[0,0,0,0,0,0,0,0];
+    stats.forEach(x=>{
+      if(x.type==='candidate-pair'){
+        counts[4]++;
+        counts[5]+=x.requestsSent||0;
+        counts[6]+=x.responsesReceived||0;
+        counts[7]+=x.requestsReceived||0;
+      }
+    });
+    for(const [index,desc] of [pc.localDescription,pc.remoteDescription].entries()){
+      const lines=(desc?.sdp||'').split('\r\n').filter(x=>/^a=candidate:.* udp /i.test(x));
+      for(const line of lines){
+        const addr=line.split(' ')[4]||'';
+        if(addr.includes(':') && /^[23]/.test(addr))counts[index*2+1]++;
+        else if(line.includes(' typ srflx ') && addr.includes('.'))counts[index*2]++;
+      }
+    }
+    if(this.host)this.log('local '+counts.join(' '));
+    else if(this.modern && !this.connected)this.send({...this.ids,kind:'checks',round:this.round,counts});
+  }
   async receive(m) {
     const r=this.modern?m.round:1;
     if(!Number.isSafeInteger(r)||r<1||r>10000||r<this.round)return;
+    if(m.kind==='checks'){
+      if(this.host && r===this.round && Array.isArray(m.counts) && m.counts.length===8 &&
+         m.counts.every(n=>Number.isSafeInteger(n)&&n>=0&&n<100000))this.log('mobile '+m.counts.join(' '));
+      return;
+    }
     if(m.kind==='again' && this.host && r===this.round && this.modern)return this.retry('peer');
     if(m.kind==='offer' && !this.host && r>this.round){
       if(this.round && !this.modern)return;
@@ -179,7 +208,7 @@ class Link {
       if(!c || typeof c.candidate!=='string' || c.candidate.length>1024 || !candidateOK(c.candidate))continue;
       if(this.seen.size>=64 || this.seen.has(c.candidate))continue;
       this.seen.add(c.candidate);
-      this.pending.push(c);
+      if(!pc.remoteDescription?.sdp.includes(c.candidate))this.pending.push(c);
     }
     while(pc===this.pc && pc.remoteDescription && this.pending.length){
       try {await pc.addIceCandidate(this.pending.shift());}catch{this.log('candidate-rejected')}
@@ -193,12 +222,14 @@ class Link {
     this.round=r;
     this.recovering=false;this.grace=null;
     this.failures=(this.failures||0)+1;
-    this.log('round-'+r);
+    const gatherAll=!this.modern || r%2===1;
+    this.log('round-'+r+(gatherAll?' full':' fast'));
     this.progress('正在建立直连 · 第 '+r+' 次');
     this.localIce=[];this.pending=[];this.seen=new Set();
     const pc=this.pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.cloudflare.com:3478'}]});
     const current=()=>this.pc===pc && !this.closed;
-    this.roundTimer=setTimeout(()=>this.retry('timeout'),this.modern?(this.host?17500:22500):40000);
+    this.metrics=setInterval(()=>this.inspect(pc),4000);
+    this.roundTimer=setTimeout(()=>this.retry('timeout'),this.modern?(gatherAll?27000:17000):40000);
     const check=()=>{
       if(!current())return;
       const state=pc.iceConnectionState;
@@ -213,7 +244,7 @@ class Link {
     if(this.modern)pc.onicecandidate=e=>{
       const c=e.candidate;
       if(!current()||this.connected||!c||!candidateOK(c.candidate)||this.localIce.length>=48)return;
-      this.localIce.push(c.toJSON());
+      this.localIce.push({candidate:c.candidate,sdpMid:c.sdpMid,sdpMLineIndex:c.sdpMLineIndex});
       this.log('candidate-'+c.type);
       if(!this.packet)return;
       clearTimeout(this.late);
@@ -237,7 +268,7 @@ class Link {
       await pc.setLocalDescription(this.host?await pc.createOffer():await pc.createAnswer());
       if(!current())return;
       if(pc.iceGatheringState!=='complete')await new Promise(resolve=>{
-        const timer=setTimeout(resolve,this.modern?350:5500);
+        const timer=setTimeout(resolve,gatherAll?5000:300);
         pc.onicegatheringstatechange=()=>{
           if(pc.iceGatheringState==='complete'){clearTimeout(timer);resolve()}
         };
@@ -262,6 +293,8 @@ class Link {
       this.wasLive=true;
       this.opened=Date.now();
       this.log('open');
+      clearInterval(this.metrics);
+      this.inspect(pc);
       clearInterval(this.repeat);
       clearTimeout(this.limit);this.limit=null;
       clearTimeout(this.roundTimer);
