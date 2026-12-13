@@ -42,7 +42,7 @@ class Link {
     if (this.closed) return;
     const bus = this.bus = mqtt.connect('wss://broker.emqx.io:8084/mqtt', {
       protocolVersion:4, clientId:'pr'+random().slice(0,20), clean:true,
-      reconnectPeriod:0,connectTimeout:12000,keepalive:30
+      timerVariant:'native',reconnectPeriod:0,connectTimeout:12000,keepalive:30
     });
     const fail = () => { if (!this.connected) this.stop(signalError); };
     bus.on('close', fail).on('error',fail);
@@ -123,4 +123,3 @@ const valid = s => typeof s === 'string' && /^[A-HJ-NP-Z2-9]{26}$/.test(s);
 function supported() {
   return window.isSecureContext && window.crypto?.subtle && window.RTCPeerConnection && window.mqtt;
 }
-

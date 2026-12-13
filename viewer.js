@@ -2,12 +2,13 @@
 const screenVideo = $('screen'), area = $('viewport');
 let link, access = false, stats;
 const say = msg => $('info').textContent = msg;
-const incoming = location.hash.slice(1);
+let incoming = location.hash.slice(1);
 if (location.hash) history.replaceState(null,'',location.pathname);
 if (valid(incoming)) {
   $('code').value = incoming;
   $('hint').textContent = '已读取邀请。连接后请核对两端显示的六位数字。';
 }
+incoming = '';
 if (!supported() || window.top !== self) {
   $('connect').disabled = true;
   say('请在 Safari 或 Chrome 中直接打开 HTTPS 网址。');
@@ -157,4 +158,3 @@ area.onpointerup=e=>{
 };
 area.onpointercancel=()=>{fingers.clear();gesture=null};
 area.onwheel=e=>{const p=point(e); if(p && e.deltaY) send('wheel:'+p+':'+(-Math.sign(e.deltaY)));};
-
