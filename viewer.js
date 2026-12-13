@@ -20,7 +20,33 @@ function setAccess(value) {
   $('tips').textContent = value ? '轻点操作 · 滑动滚屏' : '双指缩放 · 拖动画面';
   if (!value) { $('type').hidden = true; $('words').value = ''; }
 }
+let wake;
+async function keepAwake(s) {
+  if(!navigator.wakeLock || document.hidden || wake || !s?.connected)return;
+  try{
+    const lock=await navigator.wakeLock.request('screen');
+    if(link!==s || s.closed || wake){await lock.release();return}
+    wake=lock;
+    lock.addEventListener('release',()=>{if(wake===lock)wake=null});
+  }catch{}
+}
+function foreground() {
+  const s=link;
+  if(!s || document.hidden || s.closed)return;
+  if(!s.bus?.connected && s.modern)s.bus?.reconnect();
+  if(s.connected) {
+    screenVideo.play().catch(()=>{});
+    keepAwake(s);
+    if(s.modern && (s.dc?.readyState!=='open'||['failed','disconnected'].includes(s.pc?.iceConnectionState)))s.retry('resume');
+  } else if(s.modern && s.round){
+    if(s.recovering)s.send({...s.ids,kind:'again',round:s.round});
+    else s.resend();
+  }
+}
+document.addEventListener('visibilitychange',foreground);
+window.addEventListener('online',foreground);
 function end(reason) {
+  wake?.release().catch(()=>{});wake=null;
   clearInterval(stats);
   link = null;
   screenVideo.srcObject = null;
@@ -64,6 +90,7 @@ $('join').onsubmit = async e => {
       clearInterval(stats);
       $('session').hidden=false;
       $('home').hidden=true;
+      keepAwake(s);
       $('stats').textContent='等待首帧…';
       screenVideo.play().catch(()=>{});
       let last=0, lastDecoded=Date.now(), lastReceived=0, rendered=0;
@@ -96,7 +123,11 @@ $('join').onsubmit = async e => {
       },2000);
     },
     message(m){
-      if(m==='on'||m==='off')setAccess(!s.probe && m==='on');
+      if(m==='on'||m==='off'){
+        if(m==='on' && !s.probe && !access && s.modern && s.dc?.readyState==='open')s.dc.send('authorized-ack');
+        setAccess(!s.probe && m==='on');
+      }
+      if(!s.probe && !access && m.startsWith('why:'))$('tips').textContent=m.slice(4,64);
       if(m==='probe-done')s.stop('网络测试完成，请查看电脑上的结果。',true);
     }
   };
