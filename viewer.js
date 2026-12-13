@@ -43,15 +43,73 @@ $('join').onsubmit = async e => {
   say('正在联系电脑…');
   const s = link = new Link(false,end);
   const v = random();
-  let h, offered = false;
+  let h, confirmTimer;
+  s.pause=()=>{
+    clearInterval(stats);
+    setAccess(false);
+    screenVideo.srcObject=null;
+  };
+  s.progress=text=>{
+    clearInterval(confirmTimer);
+    if($('session').hidden)say(text);
+    else $('stats').textContent=text;
+  };
+  const handlers={
+    track(track,pc){
+      screenVideo.srcObject=new MediaStream([track]);
+      track.onended=()=>{if(s.pc===pc)s.retry('track')};
+      track.onunmute=()=>{if(s.pc===pc)screenVideo.play().catch(()=>{})};
+    },
+    open(pc){
+      clearInterval(stats);
+      $('session').hidden=false;
+      $('home').hidden=true;
+      $('stats').textContent='等待首帧…';
+      screenVideo.play().catch(()=>{});
+      let last=0, lastDecoded=Date.now(), lastReceived=0, rendered=0;
+      const frame=()=>{
+        if(s.closed || pc!==s.pc)return;
+        rendered++;
+        screenVideo.requestVideoFrameCallback(frame);
+      };
+      screenVideo.requestVideoFrameCallback?.(frame);
+      stats=setInterval(async()=>{
+        if(screenVideo.paused && !document.hidden)screenVideo.play().catch(()=>{});
+        const report=await pc.getStats().catch(()=>null);
+        if(s.closed||s.pc!==pc)return;
+        let frames=0,received=0;
+        report?.forEach(row=>{
+          if(row.type==='inbound-rtp' && (row.kind==='video'||row.mediaType==='video')){
+            frames+=row.framesDecoded||0;
+            received+=row.packetsReceived||0;
+            if(row.frameWidth)$('stats').textContent=row.frameWidth+'×'+row.frameHeight+' · '+(row.framesPerSecond??'–')+' FPS';
+          }
+        });
+        if(screenVideo.requestVideoFrameCallback && rendered>0)frames=rendered;
+        if(frames!==last){last=frames;lastDecoded=Date.now()}
+        if(!document.hidden && Date.now()-lastDecoded>15000 &&
+           (received>lastReceived || !screenVideo.videoWidth || screenVideo.srcObject?.getVideoTracks()[0]?.muted || s.probe)){
+          s.retry('video');return;
+        }
+        lastReceived=received;
+        if(s.probe && s.modern && s.dc?.readyState==='open')s.dc.send('frames:'+frames+':'+(document.hidden?0:1));
+      },2000);
+    },
+    message(m){
+      if(m==='on'||m==='off')setAccess(!s.probe && m==='on');
+      if(m==='probe-done')s.stop('网络测试完成，请查看电脑上的结果。',true);
+    }
+  };
   try {
     await s.signal(secret, () => {
       s.timeout(22000,'没收到电脑响应，请检查配对码和有效期。');
-      s.send({kind:'hello',v,h:random()});
+      s.hello({kind:'hello',v,h:random(),rev:4});
     }, async msg => {
       if (msg.v !== v) return;
       if (msg.kind === 'challenge' && !h) {
-        h = msg.h;
+        h=msg.h;
+        s.probe=msg.probe===true;
+        s.setup({h,v},msg.rev===4,handlers);
         const code = await checkCode(secret,h,v);
         if (s.closed) return;
         $('verify').hidden = false;
@@ -59,29 +117,13 @@ $('join').onsubmit = async e => {
         say('请核对电脑上的数字，确认一致后在电脑上选择共享画面。');
         s.timeout(180000,'电脑未确认，请重新配对。');
         s.send({kind:'confirm',h,v});
-      } else if (h && h === msg.h && msg.kind === 'offer' && !offered) {
-        offered = true;
-        say('正在建立加密直连…');
-        const pc = s.peer([], () => {
-          $('session').hidden = false;
-          $('home').hidden = true;
-          screenVideo.play().catch(()=>{});
-          stats = setInterval(async () => {
-            const report = await pc.getStats().catch(()=>null);
-            report?.forEach(row => {
-              if (!s.closed && row.type === 'inbound-rtp' && row.frameWidth) {
-                $('stats').textContent = row.frameWidth+'×'+row.frameHeight+' · '+(row.framesPerSecond ?? '–')+' FPS';
-              }
-            });
-          },1500);
-        }, m => { if (m==='on'||m==='off') setAccess(m==='on'); });
-        pc.ontrack = e => {
-          if (s.closed || e.track.kind !== 'video') return;
-          screenVideo.srcObject = new MediaStream([e.track]);
-          e.track.onended = () => s.stop();
-        };
-        await pc.setRemoteDescription({type:'offer',sdp:msg.sdp});
-        s.send({kind:'answer',v,h,sdp:await s.description(false)});
+        if(s.modern){
+          confirmTimer=setInterval(()=>{
+            if(s.closed||s.round)return clearInterval(confirmTimer);
+            s.send({kind:'confirm',h,v});
+          },4000);
+          if(s.probe)say('请在电脑上核对数字并开始 90 秒测试。保持 Safari 在前台。');
+        }
       } else if (h && h===msg.h && msg.kind==='cancel') s.stop('电脑已取消共享');
     });
   } catch { s.stop(signalError); }
